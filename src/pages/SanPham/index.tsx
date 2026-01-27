@@ -13,6 +13,7 @@ import {
 } from 'antd';
 import { PlusOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
+import QuanLy from '../QuanLy';
 
 const { Search } = Input;
 
@@ -225,4 +226,4 @@ const SanPham: React.FC = () => {
   );
 };
 
-export default SanPham;
+export default QuanLy;
