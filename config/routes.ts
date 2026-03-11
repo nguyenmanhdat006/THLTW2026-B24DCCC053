@@ -48,6 +48,18 @@
 		icon: 'ShoppingOutlined',
 		component: './SanPham',
 	},
+	{
+		path: '/th02/oan-tu-ti',
+		name: 'TH02_OanTuTi',
+		icon: 'TrophyOutlined',
+		component: './TH02/OanTuTi',
+	},
+	{
+		path: '/th02/ngan-hang-cau-hoi',
+		name: 'TH02_NganHangCauHoi',
+		icon: 'ReadOutlined',
+		component: './TH02/NganHangCauHoi',
+	},
 
 	// DANH MUC HE THONG
 	// {
