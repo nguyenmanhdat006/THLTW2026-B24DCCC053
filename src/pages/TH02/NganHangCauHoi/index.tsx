@@ -6,68 +6,83 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Table,
   Tabs,
   Tag,
   Typography,
-  Popconfirm,
   message,
 } from 'antd';
 
 const { Title, Text } = Typography;
 const { TabPane } = Tabs;
 
-const DIFFICULTIES = ['Dễ', 'Trung bình', 'Khó', 'Rất khó'] as const;
-type Difficulty = typeof DIFFICULTIES[number];
+const WEEK_DAY_OPTIONS = [
+  { value: 0, label: 'Chủ nhật' },
+  { value: 1, label: 'Thứ 2' },
+  { value: 2, label: 'Thứ 3' },
+  { value: 3, label: 'Thứ 4' },
+  { value: 4, label: 'Thứ 5' },
+  { value: 5, label: 'Thứ 6' },
+  { value: 6, label: 'Thứ 7' },
+] as const;
 
-interface KnowledgeBlock {
+const APPOINTMENT_STATUS = ['Chờ duyệt', 'Xác nhận', 'Hoàn thành', 'Đã hủy'] as const;
+type AppointmentStatus = typeof APPOINTMENT_STATUS[number];
+
+interface Staff {
   id: number;
   name: string;
+  dailyLimit: number;
+  workDays: number[];
+  workStart: string;
+  workEnd: string;
 }
 
-interface Subject {
-  id: number;
-  code: string;
-  name: string;
-  credits: number;
-}
-
-interface Question {
-  id: number;
-  code: string;
-  subjectId: number;
-  content: string;
-  difficulty: Difficulty;
-  knowledgeBlockId: number;
-}
-
-interface ExamRequirement {
-  id: number;
-  difficulty: Difficulty;
-  knowledgeBlockId: number;
-  quantity: number;
-}
-
-interface ExamStructure {
+interface ServiceItem {
   id: number;
   name: string;
-  subjectId: number;
-  requirements: ExamRequirement[];
+  price: number;
+  durationMinutes: number;
 }
 
-interface Exam {
+interface Appointment {
   id: number;
-  name: string;
-  subjectId: number;
-  structureId: number;
-  questionIds: number[];
+  customerName: string;
+  customerPhone: string;
+  date: string;
+  startTime: string;
+  staffId: number;
+  serviceId: number;
+  status: AppointmentStatus;
   createdAt: string;
 }
 
-const STORAGE_STRUCTURES_KEY = 'th02_exam_structures';
-const STORAGE_EXAMS_KEY = 'th02_exams';
+interface Review {
+  id: number;
+  appointmentId: number;
+  staffId: number;
+  serviceId: number;
+  rating: number;
+  comment: string;
+  reply?: string;
+  createdAt: string;
+}
+
+const STORAGE_STAFFS_KEY = 'th03_booking_staffs';
+const STORAGE_SERVICES_KEY = 'th03_booking_services';
+const STORAGE_APPOINTMENTS_KEY = 'th03_booking_appointments';
+const STORAGE_REVIEWS_KEY = 'th03_booking_reviews';
+const TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const PHONE_REGEX = /^(0|\+84)(3|5|7|8|9)\d{8}$/;
+const STATUS_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
+  'Chờ duyệt': ['Xác nhận', 'Đã hủy'],
+  'Xác nhận': ['Hoàn thành', 'Đã hủy'],
+  'Hoàn thành': ['Hoàn thành'],
+  'Đã hủy': ['Đã hủy'],
+};
 
 const readStorage = <T,>(key: string, defaultValue: T): T => {
   if (typeof window === 'undefined') {
@@ -86,507 +101,854 @@ const readStorage = <T,>(key: string, defaultValue: T): T => {
   }
 };
 
-const getRandomItems = <T,>(items: T[], take: number): T[] => {
-  const cloned = [...items];
-  for (let i = cloned.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [cloned[i], cloned[j]] = [cloned[j], cloned[i]];
-  }
-  return cloned.slice(0, take);
+const timeToMinutes = (value: string): number => {
+  const [hour = '0', minute = '0'] = value.split(':');
+  return Number(hour) * 60 + Number(minute);
 };
 
-const NganHangCauHoi: React.FC = () => {
-  const [blockForm] = Form.useForm();
-  const [subjectForm] = Form.useForm();
-  const [questionForm] = Form.useForm();
-  const [structureForm] = Form.useForm();
-  const [requirementForm] = Form.useForm();
+const getWeekdayByDate = (dateValue: string): number => {
+  return new Date(`${dateValue}T00:00:00`).getDay();
+};
 
-  const [knowledgeBlocks, setKnowledgeBlocks] = useState<KnowledgeBlock[]>([
-    { id: 1, name: 'Tổng quan' },
-    { id: 2, name: 'Chuyên sâu' },
-  ]);
+const isValidTime = (value: string): boolean => TIME_REGEX.test(value);
 
-  const [subjects, setSubjects] = useState<Subject[]>([
-    { id: 1, code: 'INT1306', name: 'Lập trình Web', credits: 3 },
-    { id: 2, code: 'INT1307', name: 'Cơ sở dữ liệu', credits: 3 },
-  ]);
+const getTodayDateValue = (): string => {
+  return new Date().toISOString().slice(0, 10);
+};
 
-  const [questions, setQuestions] = useState<Question[]>([
-    {
-      id: 1,
-      code: 'Q001',
-      subjectId: 1,
-      content: 'Trình bày các thành phần chính của ứng dụng React.',
-      difficulty: 'Dễ',
-      knowledgeBlockId: 1,
-    },
-    {
-      id: 2,
-      code: 'Q002',
-      subjectId: 1,
-      content: 'Phân tích ưu nhược điểm của CSR và SSR.',
-      difficulty: 'Trung bình',
-      knowledgeBlockId: 2,
-    },
-    {
-      id: 3,
-      code: 'Q003',
-      subjectId: 1,
-      content: 'Mô tả cách tối ưu hiệu năng rendering trong React.',
-      difficulty: 'Khó',
-      knowledgeBlockId: 2,
-    },
-  ]);
+const ServiceBooking: React.FC = () => {
+  const [staffForm] = Form.useForm();
+  const [serviceForm] = Form.useForm();
+  const [appointmentForm] = Form.useForm();
+  const [appointmentEditForm] = Form.useForm();
+  const [reviewForm] = Form.useForm();
 
-  const [requirementsDraft, setRequirementsDraft] = useState<ExamRequirement[]>([]);
-  const [structures, setStructures] = useState<ExamStructure[]>(() => readStorage(STORAGE_STRUCTURES_KEY, []));
-  const [exams, setExams] = useState<Exam[]>(() => readStorage(STORAGE_EXAMS_KEY, []));
-  const [editingSubjectId, setEditingSubjectId] = useState<number | null>(null);
-  const [subjectKeyword, setSubjectKeyword] = useState('');
+  const [staffs, setStaffs] = useState<Staff[]>(() =>
+    readStorage(STORAGE_STAFFS_KEY, [
+      {
+        id: 1,
+        name: 'Nguyễn Minh An',
+        dailyLimit: 6,
+        workDays: [1, 2, 3, 4, 5],
+        workStart: '09:00',
+        workEnd: '17:00',
+      },
+      {
+        id: 2,
+        name: 'Trần Hương Ly',
+        dailyLimit: 5,
+        workDays: [2, 3, 4, 5, 6],
+        workStart: '10:00',
+        workEnd: '18:00',
+      },
+    ])
+  );
 
-  const [filterSubjectId, setFilterSubjectId] = useState<number | undefined>();
-  const [filterDifficulty, setFilterDifficulty] = useState<Difficulty | undefined>();
-  const [filterBlockId, setFilterBlockId] = useState<number | undefined>();
+  const [services, setServices] = useState<ServiceItem[]>(() =>
+    readStorage(STORAGE_SERVICES_KEY, [
+      { id: 1, name: 'Cắt tóc nam', price: 120000, durationMinutes: 45 },
+      { id: 2, name: 'Chăm sóc da cơ bản', price: 350000, durationMinutes: 60 },
+      { id: 3, name: 'Khám tổng quát', price: 500000, durationMinutes: 30 },
+    ])
+  );
 
-  const [previewExam, setPreviewExam] = useState<Exam | null>(null);
-  const [editingExam, setEditingExam] = useState<Exam | null>(null);
-  const [editingExamName, setEditingExamName] = useState('');
-  const [editingExamQuestionIds, setEditingExamQuestionIds] = useState<number[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>(() => readStorage(STORAGE_APPOINTMENTS_KEY, []));
+  const [reviews, setReviews] = useState<Review[]>(() => readStorage(STORAGE_REVIEWS_KEY, []));
 
-  const filteredQuestions = useMemo(() => {
-    return questions.filter((question) => {
-      if (filterSubjectId && question.subjectId !== filterSubjectId) {
-        return false;
-      }
-      if (filterDifficulty && question.difficulty !== filterDifficulty) {
-        return false;
-      }
-      if (filterBlockId && question.knowledgeBlockId !== filterBlockId) {
-        return false;
-      }
-      return true;
-    });
-  }, [filterBlockId, filterDifficulty, filterSubjectId, questions]);
+  const [editingStaffId, setEditingStaffId] = useState<number | null>(null);
+  const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
 
-  const filteredSubjects = useMemo(() => {
-    const keyword = subjectKeyword.trim().toLowerCase();
+  const [replyModalReviewId, setReplyModalReviewId] = useState<number | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [editingAppointmentId, setEditingAppointmentId] = useState<number | null>(null);
 
-    if (!keyword) {
-      return subjects;
-    }
-
-    return subjects.filter(
-      (subject) =>
-        subject.code.toLowerCase().includes(keyword) ||
-        subject.name.toLowerCase().includes(keyword) ||
-        String(subject.credits).includes(keyword)
-    );
-  }, [subjectKeyword, subjects]);
+  const [appointmentKeyword, setAppointmentKeyword] = useState('');
+  const [filterAppointmentStatus, setFilterAppointmentStatus] = useState<AppointmentStatus | undefined>();
+  const [filterAppointmentStaffId, setFilterAppointmentStaffId] = useState<number | undefined>();
+  const [filterAppointmentDate, setFilterAppointmentDate] = useState('');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_STRUCTURES_KEY, JSON.stringify(structures));
+      window.localStorage.setItem(STORAGE_STAFFS_KEY, JSON.stringify(staffs));
     }
-  }, [structures]);
+  }, [staffs]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_EXAMS_KEY, JSON.stringify(exams));
+      window.localStorage.setItem(STORAGE_SERVICES_KEY, JSON.stringify(services));
     }
-  }, [exams]);
+  }, [services]);
 
-  const addKnowledgeBlock = async () => {
-    const values = await blockForm.validateFields();
-    const trimmedName = String(values.name).trim();
-
-    const exists = knowledgeBlocks.some((item) => item.name.toLowerCase() === trimmedName.toLowerCase());
-    if (exists) {
-      message.error('Khối kiến thức đã tồn tại.');
-      return;
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(STORAGE_APPOINTMENTS_KEY, JSON.stringify(appointments));
     }
+  }, [appointments]);
 
-    setKnowledgeBlocks((prev) => [...prev, { id: Date.now(), name: trimmedName }]);
-    blockForm.resetFields();
-    message.success('Đã thêm khối kiến thức.');
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(STORAGE_REVIEWS_KEY, JSON.stringify(reviews));
+    }
+  }, [reviews]);
+
+  const getStaffName = (staffId: number) => {
+    return staffs.find((item) => item.id === staffId)?.name ?? '-';
   };
 
-  const submitSubject = async () => {
-    const values = await subjectForm.validateFields();
-    const code = String(values.code).trim().toUpperCase();
+  const getServiceName = (serviceId: number) => {
+    return services.find((item) => item.id === serviceId)?.name ?? '-';
+  };
+
+  const getServiceById = (serviceId: number) => {
+    return services.find((item) => item.id === serviceId);
+  };
+
+  const getStaffById = (staffId: number) => {
+    return staffs.find((item) => item.id === staffId);
+  };
+
+  const hasAppointmentReview = (appointmentId: number) => {
+    return reviews.some((item) => item.appointmentId === appointmentId);
+  };
+
+  const canTransitionStatus = (
+    currentStatus: AppointmentStatus,
+    nextStatus: AppointmentStatus,
+    hasReview: boolean
+  ): boolean => {
+    if (hasReview) {
+      return nextStatus === 'Hoàn thành';
+    }
+
+    return STATUS_TRANSITIONS[currentStatus].includes(nextStatus);
+  };
+
+  const formatCurrency = (value: number) => {
+    return value.toLocaleString('vi-VN', { style: 'currency', currency: 'VND' });
+  };
+
+  const filteredAppointments = useMemo(() => {
+    const keyword = appointmentKeyword.trim().toLowerCase();
+
+    return appointments.filter((item) => {
+      if (filterAppointmentStatus && item.status !== filterAppointmentStatus) {
+        return false;
+      }
+
+      if (filterAppointmentStaffId && item.staffId !== filterAppointmentStaffId) {
+        return false;
+      }
+
+      if (filterAppointmentDate && item.date !== filterAppointmentDate) {
+        return false;
+      }
+
+      if (!keyword) {
+        return true;
+      }
+
+      const serviceName = getServiceName(item.serviceId).toLowerCase();
+      const staffName = getStaffName(item.staffId).toLowerCase();
+
+      return (
+        item.customerName.toLowerCase().includes(keyword) ||
+        item.customerPhone.toLowerCase().includes(keyword) ||
+        serviceName.includes(keyword) ||
+        staffName.includes(keyword)
+      );
+    });
+  }, [
+    appointmentKeyword,
+    appointments,
+    filterAppointmentDate,
+    filterAppointmentStaffId,
+    filterAppointmentStatus,
+    staffs,
+    services,
+  ]);
+
+  const validateAppointment = (payload: {
+    date: string;
+    startTime: string;
+    staffId: number;
+    serviceId: number;
+    appointmentId?: number;
+  }) => {
+    const staff = getStaffById(payload.staffId);
+    const service = getServiceById(payload.serviceId);
+
+    if (!staff || !service) {
+      message.error('Nhân viên hoặc dịch vụ không hợp lệ.');
+      return false;
+    }
+
+    const weekday = getWeekdayByDate(payload.date);
+    if (!staff.workDays.includes(weekday)) {
+      message.error('Nhân viên không làm việc vào ngày đã chọn.');
+      return false;
+    }
+
+    const start = timeToMinutes(payload.startTime);
+    const end = start + service.durationMinutes;
+    const workStart = timeToMinutes(staff.workStart);
+    const workEnd = timeToMinutes(staff.workEnd);
+
+    if (start < workStart || end > workEnd) {
+      message.error('Thời gian đặt lịch nằm ngoài ca làm việc của nhân viên.');
+      return false;
+    }
+
+    const sameDayAppointments = appointments.filter(
+      (item) =>
+        item.staffId === payload.staffId &&
+        item.date === payload.date &&
+        item.status !== 'Đã hủy' &&
+        item.id !== payload.appointmentId
+    );
+
+    if (sameDayAppointments.length >= staff.dailyLimit) {
+      message.error('Nhân viên đã đạt giới hạn khách trong ngày.');
+      return false;
+    }
+
+    const isOverlap = sameDayAppointments.some((item) => {
+      const bookedService = getServiceById(item.serviceId);
+      if (!bookedService) {
+        return false;
+      }
+
+      const bookedStart = timeToMinutes(item.startTime);
+      const bookedEnd = bookedStart + bookedService.durationMinutes;
+
+      return start < bookedEnd && end > bookedStart;
+    });
+
+    if (isOverlap) {
+      message.error('Lịch hẹn bị trùng với lịch đã có của nhân viên.');
+      return false;
+    }
+
+    return true;
+  };
+
+  const submitStaff = async () => {
+    const values = await staffForm.validateFields();
     const name = String(values.name).trim();
 
-    const exists = subjects.some(
-      (item) => item.code.toLowerCase() === code.toLowerCase() && item.id !== editingSubjectId
-    );
-    if (exists) {
-      message.error('Mã môn học đã tồn tại.');
+    if (!isValidTime(values.workStart) || !isValidTime(values.workEnd)) {
+      message.error('Giờ làm việc phải đúng định dạng HH:mm.');
       return;
     }
 
-    if (editingSubjectId) {
-      setSubjects((prev) =>
+    if (timeToMinutes(values.workStart) >= timeToMinutes(values.workEnd)) {
+      message.error('Giờ kết thúc phải lớn hơn giờ bắt đầu.');
+      return;
+    }
+
+    const existed = staffs.some(
+      (item) => item.name.toLowerCase() === name.toLowerCase() && item.id !== editingStaffId
+    );
+
+    if (existed) {
+      message.error('Tên nhân viên đã tồn tại.');
+      return;
+    }
+
+    if (editingStaffId) {
+      setStaffs((prev) =>
         prev.map((item) =>
-          item.id === editingSubjectId
+          item.id === editingStaffId
             ? {
                 ...item,
-                code,
                 name,
-                credits: Number(values.credits),
+                dailyLimit: Number(values.dailyLimit),
+                workDays: values.workDays,
+                workStart: values.workStart,
+                workEnd: values.workEnd,
               }
             : item
         )
       );
-      setEditingSubjectId(null);
-      message.success('Đã cập nhật môn học.');
-      subjectForm.resetFields();
+      message.success('Đã cập nhật nhân viên.');
+      setEditingStaffId(null);
+      staffForm.resetFields();
       return;
     }
 
-    setSubjects((prev) => [
+    setStaffs((prev) => [
       ...prev,
       {
         id: Date.now(),
-        code,
         name,
-        credits: Number(values.credits),
+        dailyLimit: Number(values.dailyLimit),
+        workDays: values.workDays,
+        workStart: values.workStart,
+        workEnd: values.workEnd,
       },
     ]);
 
-    subjectForm.resetFields();
-    message.success('Đã thêm môn học.');
+    staffForm.resetFields();
+    message.success('Đã thêm nhân viên.');
   };
 
-  const startEditSubject = (record: Subject) => {
-    setEditingSubjectId(record.id);
-    subjectForm.setFieldsValue({
-      code: record.code,
-      name: record.name,
-      credits: record.credits,
+  const startEditStaff = (record: Staff) => {
+    setEditingStaffId(record.id);
+    staffForm.setFieldsValue(record);
+  };
+
+  const cancelEditStaff = () => {
+    setEditingStaffId(null);
+    staffForm.resetFields();
+  };
+
+  const deleteStaff = (staffId: number) => {
+    const inAppointments = appointments.some((item) => item.staffId === staffId);
+    if (inAppointments) {
+      message.error('Không thể xóa nhân viên đã có lịch hẹn.');
+      return;
+    }
+
+    setStaffs((prev) => prev.filter((item) => item.id !== staffId));
+    if (editingStaffId === staffId) {
+      cancelEditStaff();
+    }
+    message.success('Đã xóa nhân viên.');
+  };
+
+  const submitService = async () => {
+    const values = await serviceForm.validateFields();
+    const name = String(values.name).trim();
+    const existed = services.some(
+      (item) => item.name.toLowerCase() === name.toLowerCase() && item.id !== editingServiceId
+    );
+
+    if (existed) {
+      message.error('Dịch vụ đã tồn tại.');
+      return;
+    }
+
+    if (editingServiceId) {
+      setServices((prev) =>
+        prev.map((item) =>
+          item.id === editingServiceId
+            ? {
+                ...item,
+                name,
+                price: Number(values.price),
+                durationMinutes: Number(values.durationMinutes),
+              }
+            : item
+        )
+      );
+      message.success('Đã cập nhật dịch vụ.');
+      setEditingServiceId(null);
+      serviceForm.resetFields();
+      return;
+    }
+
+    setServices((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        name,
+        price: Number(values.price),
+        durationMinutes: Number(values.durationMinutes),
+      },
+    ]);
+
+    serviceForm.resetFields();
+    message.success('Đã thêm dịch vụ.');
+  };
+
+  const startEditService = (record: ServiceItem) => {
+    setEditingServiceId(record.id);
+    serviceForm.setFieldsValue(record);
+  };
+
+  const cancelEditService = () => {
+    setEditingServiceId(null);
+    serviceForm.resetFields();
+  };
+
+  const deleteService = (serviceId: number) => {
+    const inAppointments = appointments.some((item) => item.serviceId === serviceId);
+    if (inAppointments) {
+      message.error('Không thể xóa dịch vụ đã có lịch hẹn.');
+      return;
+    }
+
+    setServices((prev) => prev.filter((item) => item.id !== serviceId));
+    if (editingServiceId === serviceId) {
+      cancelEditService();
+    }
+    message.success('Đã xóa dịch vụ.');
+  };
+
+  const createAppointment = async () => {
+    const values = await appointmentForm.validateFields();
+
+    if (!isValidTime(values.startTime)) {
+      message.error('Giờ bắt đầu phải đúng định dạng HH:mm.');
+      return;
+    }
+
+    const customerName = String(values.customerName).trim();
+    const customerPhone = String(values.customerPhone).trim();
+    const date = String(values.date);
+
+    if (customerName.length < 2) {
+      message.error('Tên khách hàng phải có ít nhất 2 ký tự.');
+      return;
+    }
+
+    if (!PHONE_REGEX.test(customerPhone)) {
+      message.error('Số điện thoại không hợp lệ (định dạng Việt Nam).');
+      return;
+    }
+
+    if (date < getTodayDateValue()) {
+      message.error('Không thể đặt lịch cho ngày đã qua.');
+      return;
+    }
+
+    const payload = {
+      date,
+      startTime: values.startTime,
+      staffId: Number(values.staffId),
+      serviceId: Number(values.serviceId),
+    };
+
+    if (!validateAppointment(payload)) {
+      return;
+    }
+
+    setAppointments((prev) => [
+      {
+        id: Date.now(),
+        customerName,
+        customerPhone,
+        ...payload,
+        status: 'Chờ duyệt',
+        createdAt: new Date().toLocaleString('vi-VN'),
+      },
+      ...prev,
+    ]);
+
+    appointmentForm.resetFields();
+    message.success('Đặt lịch thành công.');
+  };
+
+  const updateAppointmentStatus = (appointmentId: number, status: AppointmentStatus) => {
+    const appointment = appointments.find((item) => item.id === appointmentId);
+
+    if (!appointment) {
+      return;
+    }
+
+    const hasReview = hasAppointmentReview(appointmentId);
+
+    if (!canTransitionStatus(appointment.status, status, hasReview)) {
+      message.error('Không thể chuyển trạng thái theo luồng hiện tại của lịch hẹn.');
+      return;
+    }
+
+    if (hasReview && status !== 'Hoàn thành') {
+      message.error('Lịch hẹn đã có đánh giá chỉ có thể giữ trạng thái Hoàn thành.');
+      return;
+    }
+
+    setAppointments((prev) => prev.map((item) => (item.id === appointmentId ? { ...item, status } : item)));
+    message.success('Đã cập nhật trạng thái lịch hẹn.');
+  };
+
+  const startEditAppointment = (record: Appointment) => {
+    if (record.status === 'Hoàn thành' || hasAppointmentReview(record.id)) {
+      message.error('Không thể chỉnh sửa lịch hẹn đã hoàn thành hoặc đã có đánh giá.');
+      return;
+    }
+
+    setEditingAppointmentId(record.id);
+    appointmentEditForm.setFieldsValue({
+      customerName: record.customerName,
+      customerPhone: record.customerPhone,
+      date: record.date,
+      startTime: record.startTime,
+      staffId: record.staffId,
+      serviceId: record.serviceId,
     });
   };
 
-  const cancelEditSubject = () => {
-    setEditingSubjectId(null);
-    subjectForm.resetFields();
-  };
-
-  const deleteSubject = (record: Subject) => {
-    const inQuestions = questions.some((item) => item.subjectId === record.id);
-    const inStructures = structures.some((item) => item.subjectId === record.id);
-    const inExams = exams.some((item) => item.subjectId === record.id);
-
-    if (inQuestions || inStructures || inExams) {
-      message.error('Không thể xóa môn học đã được sử dụng trong câu hỏi, cấu trúc hoặc đề thi.');
+  const saveEditedAppointment = async () => {
+    if (!editingAppointmentId) {
       return;
     }
 
-    setSubjects((prev) => prev.filter((item) => item.id !== record.id));
-    if (editingSubjectId === record.id) {
-      cancelEditSubject();
-    }
-    message.success('Đã xóa môn học.');
-  };
+    const values = await appointmentEditForm.validateFields();
 
-  const addQuestion = async () => {
-    const values = await questionForm.validateFields();
-    const code = String(values.code).trim().toUpperCase();
-
-    const exists = questions.some((item) => item.code.toLowerCase() === code.toLowerCase());
-    if (exists) {
-      message.error('Mã câu hỏi đã tồn tại.');
+    if (!isValidTime(values.startTime)) {
+      message.error('Giờ bắt đầu phải đúng định dạng HH:mm.');
       return;
     }
 
-    setQuestions((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        code,
-        subjectId: Number(values.subjectId),
-        content: String(values.content).trim(),
-        difficulty: values.difficulty,
-        knowledgeBlockId: Number(values.knowledgeBlockId),
-      },
-    ]);
+    const customerName = String(values.customerName).trim();
+    const customerPhone = String(values.customerPhone).trim();
+    const date = String(values.date);
 
-    questionForm.resetFields();
-    message.success('Đã thêm câu hỏi.');
-  };
-
-  const addRequirement = async () => {
-    const values = await requirementForm.validateFields();
-
-    setRequirementsDraft((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        difficulty: values.difficulty,
-        knowledgeBlockId: Number(values.knowledgeBlockId),
-        quantity: Number(values.quantity),
-      },
-    ]);
-
-    requirementForm.resetFields();
-  };
-
-  const saveStructure = async () => {
-    const values = await structureForm.validateFields(['name', 'subjectId']);
-
-    if (requirementsDraft.length === 0) {
-      message.error('Cần ít nhất 1 dòng cấu trúc đề thi.');
+    if (customerName.length < 2) {
+      message.error('Tên khách hàng phải có ít nhất 2 ký tự.');
       return;
     }
 
-    setStructures((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        name: String(values.name).trim(),
-        subjectId: Number(values.subjectId),
-        requirements: requirementsDraft,
-      },
-    ]);
-
-    setRequirementsDraft([]);
-    structureForm.resetFields();
-    message.success('Đã lưu cấu trúc đề thi.');
-  };
-
-  const removeRequirement = (id: number) => {
-    setRequirementsDraft((prev) => prev.filter((item) => item.id !== id));
-  };
-
-  const getSubjectName = (subjectId: number) => {
-    return subjects.find((item) => item.id === subjectId)?.name ?? '-';
-  };
-
-  const getBlockName = (blockId: number) => {
-    return knowledgeBlocks.find((item) => item.id === blockId)?.name ?? '-';
-  };
-
-  const generateExamFromStructure = (structure: ExamStructure) => {
-    const subjectQuestions = questions.filter((item) => item.subjectId === structure.subjectId);
-    const selectedQuestionIds = new Set<number>();
-
-    for (const requirement of structure.requirements) {
-      const matched = subjectQuestions.filter(
-        (item) =>
-          item.difficulty === requirement.difficulty &&
-          item.knowledgeBlockId === requirement.knowledgeBlockId &&
-          !selectedQuestionIds.has(item.id)
-      );
-
-      if (matched.length < requirement.quantity) {
-        message.error(
-          `Không đủ câu hỏi với mức độ ${requirement.difficulty}, khối ${getBlockName(
-            requirement.knowledgeBlockId
-          )}.`
-        );
-        return;
-      }
-
-      const randomPick = getRandomItems(matched, requirement.quantity);
-      randomPick.forEach((item) => selectedQuestionIds.add(item.id));
+    if (!PHONE_REGEX.test(customerPhone)) {
+      message.error('Số điện thoại không hợp lệ (định dạng Việt Nam).');
+      return;
     }
 
-    const exam: Exam = {
-      id: Date.now(),
-      name: `${structure.name} - Đề ${exams.length + 1}`,
-      subjectId: structure.subjectId,
-      structureId: structure.id,
-      questionIds: Array.from(selectedQuestionIds),
-      createdAt: new Date().toLocaleString('vi-VN'),
+    if (date < getTodayDateValue()) {
+      message.error('Không thể cập nhật lịch cho ngày đã qua.');
+      return;
+    }
+
+    const editingAppointment = appointments.find((item) => item.id === editingAppointmentId);
+    if (!editingAppointment) {
+      message.error('Không tìm thấy lịch hẹn cần chỉnh sửa.');
+      return;
+    }
+
+    if (editingAppointment.status === 'Hoàn thành' || hasAppointmentReview(editingAppointmentId)) {
+      message.error('Không thể chỉnh sửa lịch hẹn đã hoàn thành hoặc đã có đánh giá.');
+      return;
+    }
+
+    const payload = {
+      date,
+      startTime: values.startTime,
+      staffId: Number(values.staffId),
+      serviceId: Number(values.serviceId),
+      appointmentId: editingAppointmentId,
     };
 
-    setExams((prev) => [exam, ...prev]);
-    message.success('Đã tạo đề thi thành công.');
-  };
-
-  const examPreviewQuestions = useMemo(() => {
-    if (!previewExam) {
-      return [] as Question[];
-    }
-
-    return questions.filter((question) => previewExam.questionIds.includes(question.id));
-  }, [previewExam, questions]);
-
-  const editableQuestionOptions = useMemo(() => {
-    if (!editingExam) {
-      return [] as Question[];
-    }
-
-    return questions.filter((question) => question.subjectId === editingExam.subjectId);
-  }, [editingExam, questions]);
-
-  const startEditExam = (exam: Exam) => {
-    setEditingExam(exam);
-    setEditingExamName(exam.name);
-    setEditingExamQuestionIds(exam.questionIds);
-  };
-
-  const saveEditedExam = () => {
-    if (!editingExam) {
+    if (!validateAppointment(payload)) {
       return;
     }
 
-    const name = editingExamName.trim();
-    if (!name) {
-      message.error('Tên đề thi không được để trống.');
-      return;
-    }
-
-    if (editingExamQuestionIds.length === 0) {
-      message.error('Đề thi phải có ít nhất 1 câu hỏi.');
-      return;
-    }
-
-    const validQuestionIds = new Set(
-      questions.filter((question) => question.subjectId === editingExam.subjectId).map((question) => question.id)
-    );
-
-    const invalid = editingExamQuestionIds.some((id) => !validQuestionIds.has(id));
-    if (invalid) {
-      message.error('Chỉ được chọn câu hỏi thuộc cùng môn học của đề thi.');
-      return;
-    }
-
-    setExams((prev) =>
+    setAppointments((prev) =>
       prev.map((item) =>
-        item.id === editingExam.id
+        item.id === editingAppointmentId
           ? {
               ...item,
-              name,
-              questionIds: editingExamQuestionIds,
+              customerName,
+              customerPhone,
+              date: payload.date,
+              startTime: payload.startTime,
+              staffId: payload.staffId,
+              serviceId: payload.serviceId,
             }
           : item
       )
     );
 
-    if (previewExam?.id === editingExam.id) {
-      setPreviewExam({
-        ...previewExam,
-        name,
-        questionIds: editingExamQuestionIds,
+    setEditingAppointmentId(null);
+    appointmentEditForm.resetFields();
+    message.success('Đã cập nhật lịch hẹn.');
+  };
+
+  const deleteAppointment = (appointmentId: number) => {
+    const appointment = appointments.find((item) => item.id === appointmentId);
+    if (!appointment) {
+      return;
+    }
+
+    if (appointment.status === 'Hoàn thành' || hasAppointmentReview(appointmentId)) {
+      message.error('Không thể xóa lịch hẹn đã hoàn thành hoặc đã có đánh giá.');
+      return;
+    }
+
+    setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
+    setReviews((prev) => prev.filter((item) => item.appointmentId !== appointmentId));
+    message.success('Đã xóa lịch hẹn.');
+  };
+
+  const completedWithoutReview = useMemo(() => {
+    const reviewedAppointmentIds = new Set(reviews.map((item) => item.appointmentId));
+
+    return appointments.filter(
+      (item) => item.status === 'Hoàn thành' && !reviewedAppointmentIds.has(item.id)
+    );
+  }, [appointments, reviews]);
+
+  const submitReview = async () => {
+    const values = await reviewForm.validateFields();
+    const appointmentId = Number(values.appointmentId);
+    const appointment = appointments.find((item) => item.id === appointmentId);
+
+    if (!appointment || appointment.status !== 'Hoàn thành') {
+      message.error('Chỉ được đánh giá lịch hẹn đã hoàn thành.');
+      return;
+    }
+
+    const existed = reviews.some((item) => item.appointmentId === appointmentId);
+    if (existed) {
+      message.error('Lịch hẹn này đã được đánh giá.');
+      return;
+    }
+
+    const comment = String(values.comment).trim();
+    if (comment.length < 5) {
+      message.error('Nhận xét cần có ít nhất 5 ký tự.');
+      return;
+    }
+
+    setReviews((prev) => [
+      {
+        id: Date.now(),
+        appointmentId,
+        staffId: appointment.staffId,
+        serviceId: appointment.serviceId,
+        rating: Number(values.rating),
+        comment,
+        createdAt: new Date().toLocaleString('vi-VN'),
+      },
+      ...prev,
+    ]);
+
+    reviewForm.resetFields();
+    message.success('Đã gửi đánh giá.');
+  };
+
+  const startReplyReview = (review: Review) => {
+    setReplyModalReviewId(review.id);
+    setReplyText(review.reply ?? '');
+  };
+
+  const saveReplyReview = () => {
+    if (!replyModalReviewId) {
+      return;
+    }
+
+    if (!replyText.trim()) {
+      message.error('Nội dung phản hồi không được để trống.');
+      return;
+    }
+
+    setReviews((prev) =>
+      prev.map((item) =>
+        item.id === replyModalReviewId
+          ? {
+              ...item,
+              reply: replyText.trim(),
+            }
+          : item
+      )
+    );
+
+    message.success('Đã lưu phản hồi.');
+    setReplyModalReviewId(null);
+    setReplyText('');
+  };
+
+  const averageRatingByStaff = useMemo(() => {
+    return staffs.map((staff) => {
+      const staffReviews = reviews.filter((item) => item.staffId === staff.id);
+      const average =
+        staffReviews.length === 0
+          ? 0
+          : staffReviews.reduce((sum, item) => sum + item.rating, 0) / staffReviews.length;
+
+      return {
+        staffId: staff.id,
+        staffName: staff.name,
+        reviewCount: staffReviews.length,
+        averageRating: Number(average.toFixed(2)),
+      };
+    });
+  }, [reviews, staffs]);
+
+  const appointmentStatsByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+
+    appointments
+      .filter((item) => item.status !== 'Đã hủy')
+      .forEach((item) => {
+        map[item.date] = (map[item.date] ?? 0) + 1;
       });
-    }
 
-    message.success('Đã cập nhật đề thi.');
-    setEditingExam(null);
-    setEditingExamName('');
-    setEditingExamQuestionIds([]);
-  };
+    return Object.keys(map)
+      .sort()
+      .map((date) => ({ date, total: map[date] }));
+  }, [appointments]);
 
-  const deleteExam = (examId: number) => {
-    setExams((prev) => prev.filter((item) => item.id !== examId));
-    if (previewExam?.id === examId) {
-      setPreviewExam(null);
-    }
-    message.success('Đã xóa đề thi.');
-  };
+  const appointmentStatsByMonth = useMemo(() => {
+    const map: Record<string, number> = {};
+
+    appointments
+      .filter((item) => item.status !== 'Đã hủy')
+      .forEach((item) => {
+        const month = item.date.slice(0, 7);
+        map[month] = (map[month] ?? 0) + 1;
+      });
+
+    return Object.keys(map)
+      .sort()
+      .map((month) => ({ month, total: map[month] }));
+  }, [appointments]);
+
+  const revenueByService = useMemo(() => {
+    const map: Record<number, { totalAppointments: number; revenue: number }> = {};
+
+    appointments
+      .filter((item) => item.status === 'Hoàn thành')
+      .forEach((item) => {
+        const service = getServiceById(item.serviceId);
+        if (!service) {
+          return;
+        }
+
+        if (!map[item.serviceId]) {
+          map[item.serviceId] = { totalAppointments: 0, revenue: 0 };
+        }
+
+        map[item.serviceId].totalAppointments += 1;
+        map[item.serviceId].revenue += service.price;
+      });
+
+    return services.map((service) => {
+      const row = map[service.id] ?? { totalAppointments: 0, revenue: 0 };
+      return {
+        serviceId: service.id,
+        serviceName: service.name,
+        totalAppointments: row.totalAppointments,
+        revenue: row.revenue,
+      };
+    });
+  }, [appointments, services]);
+
+  const revenueByStaff = useMemo(() => {
+    const map: Record<number, { totalAppointments: number; revenue: number }> = {};
+
+    appointments
+      .filter((item) => item.status === 'Hoàn thành')
+      .forEach((item) => {
+        const service = getServiceById(item.serviceId);
+        if (!service) {
+          return;
+        }
+
+        if (!map[item.staffId]) {
+          map[item.staffId] = { totalAppointments: 0, revenue: 0 };
+        }
+
+        map[item.staffId].totalAppointments += 1;
+        map[item.staffId].revenue += service.price;
+      });
+
+    return staffs.map((staff) => {
+      const row = map[staff.id] ?? { totalAppointments: 0, revenue: 0 };
+      return {
+        staffId: staff.id,
+        staffName: staff.name,
+        totalAppointments: row.totalAppointments,
+        revenue: row.revenue,
+      };
+    });
+  }, [appointments, staffs, services]);
 
   return (
     <Card>
       <Space direction='vertical' style={{ width: '100%' }} size='large'>
         <div>
           <Title level={3} style={{ marginBottom: 8 }}>
-            BÀI 2 - Hệ thống quản lý ngân hàng câu hỏi tự luận
+            Bài toán đặt lịch dịch vụ và quản lý lịch hẹn
           </Title>
-
+          <Text type='secondary'>
+            Quản lý nhân viên, dịch vụ, lịch hẹn, đánh giá và thống kê doanh thu theo nhân viên/dịch vụ.
+          </Text>
         </div>
 
         <Tabs defaultActiveKey='1'>
-          <TabPane tab='1. Khối kiến thức' key='1'>
+          <TabPane tab='1. Nhân viên' key='1'>
             <Space direction='vertical' style={{ width: '100%' }} size='middle'>
-              <Card size='small'>
-                <Form form={blockForm} layout='inline'>
-                  <Form.Item
-                    label='Tên khối'
-                    name='name'
-                    rules={[{ required: true, message: 'Nhập tên khối kiến thức.' }]}
-                  >
-                    <Input placeholder='Ví dụ: Tổng quan' />
-                  </Form.Item>
-                  <Form.Item>
-                    <Button type='primary' onClick={addKnowledgeBlock}>
-                      Thêm
-                    </Button>
-                  </Form.Item>
-                </Form>
-              </Card>
-
-              <Table<KnowledgeBlock>
-                rowKey='id'
-                pagination={false}
-                dataSource={knowledgeBlocks}
-                columns={[
-                  { title: 'STT', width: 70, align: 'center', render: (_, __, index) => index + 1 },
-                  { title: 'Tên khối kiến thức', dataIndex: 'name', key: 'name' },
-                ]}
-              />
-            </Space>
-          </TabPane>
-
-          <TabPane tab='2. Môn học' key='2'>
-            <Space direction='vertical' style={{ width: '100%' }} size='middle'>
-              <Card size='small'>
-                <Form form={subjectForm} layout='inline'>
-                  <Form.Item label='Mã môn' name='code' rules={[{ required: true, message: 'Nhập mã môn.' }]}>
-                    <Input placeholder='INT1307' />
-                  </Form.Item>
-                  <Form.Item label='Tên môn' name='name' rules={[{ required: true, message: 'Nhập tên môn.' }]}>
-                    <Input placeholder='Lập trình Web' />
-                  </Form.Item>
-                  <Form.Item
-                    label='Số tín chỉ'
-                    name='credits'
-                    rules={[{ required: true, message: 'Nhập số tín chỉ.' }]}
-                  >
-                    <InputNumber min={1} max={10} />
-                  </Form.Item>
-                  <Form.Item>
-                    <Button type='primary' onClick={submitSubject}>
-                      {editingSubjectId ? 'Cập nhật' : 'Thêm'}
-                    </Button>
-                  </Form.Item>
-                  {editingSubjectId && (
-                    <Form.Item>
-                      <Button onClick={cancelEditSubject}>Hủy sửa</Button>
+              <Card size='small' title='Thêm / sửa nhân viên'>
+                <Form form={staffForm} layout='vertical'>
+                  <Space wrap>
+                    <Form.Item label='Tên nhân viên' name='name' rules={[{ required: true, message: 'Nhập tên nhân viên.' }]}>
+                      <Input style={{ width: 240 }} placeholder='Ví dụ: Nguyễn Văn A' />
                     </Form.Item>
-                  )}
+                    <Form.Item
+                      label='Giới hạn khách/ngày'
+                      name='dailyLimit'
+                      rules={[{ required: true, message: 'Nhập giới hạn khách mỗi ngày.' }]}
+                    >
+                      <InputNumber min={1} max={50} style={{ width: 180 }} />
+                    </Form.Item>
+                    <Form.Item
+                      label='Ngày làm việc'
+                      name='workDays'
+                      rules={[{ required: true, message: 'Chọn ít nhất 1 ngày làm việc.' }]}
+                    >
+                      <Select mode='multiple' style={{ width: 260 }} placeholder='Chọn ngày làm việc'>
+                        {WEEK_DAY_OPTIONS.map((item) => (
+                          <Select.Option key={item.value} value={item.value}>
+                            {item.label}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                    </Form.Item>
+                    <Form.Item
+                      label='Bắt đầu ca'
+                      name='workStart'
+                      rules={[{ required: true, message: 'Nhập giờ bắt đầu.' }]}
+                    >
+                      <Input style={{ width: 130 }} placeholder='09:00' />
+                    </Form.Item>
+                    <Form.Item
+                      label='Kết thúc ca'
+                      name='workEnd'
+                      rules={[{ required: true, message: 'Nhập giờ kết thúc.' }]}
+                    >
+                      <Input style={{ width: 130 }} placeholder='17:00' />
+                    </Form.Item>
+                  </Space>
+
+                  <Space>
+                    <Button type='primary' onClick={submitStaff}>
+                      {editingStaffId ? 'Cập nhật nhân viên' : 'Thêm nhân viên'}
+                    </Button>
+                    {editingStaffId && <Button onClick={cancelEditStaff}>Hủy sửa</Button>}
+                  </Space>
                 </Form>
               </Card>
 
-              <Card size='small' title='Tìm kiếm môn học'>
-                <Input
-                  allowClear
-                  placeholder='Nhập mã môn, tên môn hoặc số tín chỉ'
-                  value={subjectKeyword}
-                  onChange={(e) => setSubjectKeyword(e.target.value)}
-                />
-              </Card>
-
-              <Table<Subject>
+              <Table<Staff>
                 rowKey='id'
+                dataSource={staffs}
                 pagination={false}
-                dataSource={filteredSubjects}
                 columns={[
-                  { title: 'Mã môn', dataIndex: 'code', key: 'code', width: 140 },
-                  { title: 'Tên môn', dataIndex: 'name', key: 'name' },
-                  { title: 'Số tín chỉ', dataIndex: 'credits', key: 'credits', align: 'center', width: 120 },
+                  { title: 'Nhân viên', dataIndex: 'name', key: 'name' },
+                  { title: 'Giới hạn/ngày', dataIndex: 'dailyLimit', key: 'dailyLimit', width: 140, align: 'center' },
+                  {
+                    title: 'Lịch làm việc',
+                    key: 'schedule',
+                    render: (_, record) => {
+                      const labels = WEEK_DAY_OPTIONS.filter((item) => record.workDays.includes(item.value)).map(
+                        (item) => item.label
+                      );
+                      return `${labels.join(', ')} | ${record.workStart} - ${record.workEnd}`;
+                    },
+                  },
                   {
                     title: 'Thao tác',
                     key: 'action',
-                    width: 180,
+                    width: 170,
                     align: 'center',
                     render: (_, record) => (
                       <Space>
-                        <Button size='small' onClick={() => startEditSubject(record)}>
+                        <Button size='small' onClick={() => startEditStaff(record)}>
                           Sửa
                         </Button>
                         <Popconfirm
-                          title='Bạn có chắc muốn xóa môn học này?'
-                          onConfirm={() => deleteSubject(record)}
+                          title='Xóa nhân viên này?'
+                          onConfirm={() => deleteStaff(record.id)}
                           okText='Xóa'
                           cancelText='Hủy'
                         >
@@ -602,414 +964,561 @@ const NganHangCauHoi: React.FC = () => {
             </Space>
           </TabPane>
 
-          <TabPane tab='3. Câu hỏi' key='3'>
+          <TabPane tab='2. Dịch vụ' key='2'>
             <Space direction='vertical' style={{ width: '100%' }} size='middle'>
-              <Card size='small'>
-                <Form form={questionForm} layout='vertical'>
+              <Card size='small' title='Thêm / sửa dịch vụ'>
+                <Form form={serviceForm} layout='inline'>
+                  <Form.Item label='Tên dịch vụ' name='name' rules={[{ required: true, message: 'Nhập tên dịch vụ.' }]}>
+                    <Input placeholder='Ví dụ: Cắt tóc nữ' style={{ width: 260 }} />
+                  </Form.Item>
+                  <Form.Item label='Giá (VND)' name='price' rules={[{ required: true, message: 'Nhập giá dịch vụ.' }]}>
+                    <InputNumber min={1000} style={{ width: 180 }} />
+                  </Form.Item>
+                  <Form.Item
+                    label='Thời gian (phút)'
+                    name='durationMinutes'
+                    rules={[{ required: true, message: 'Nhập thời gian thực hiện.' }]}
+                  >
+                    <InputNumber min={5} max={600} style={{ width: 180 }} />
+                  </Form.Item>
+                  <Form.Item>
+                    <Button type='primary' onClick={submitService}>
+                      {editingServiceId ? 'Cập nhật' : 'Thêm dịch vụ'}
+                    </Button>
+                  </Form.Item>
+                  {editingServiceId && (
+                    <Form.Item>
+                      <Button onClick={cancelEditService}>Hủy sửa</Button>
+                    </Form.Item>
+                  )}
+                </Form>
+              </Card>
+
+              <Table<ServiceItem>
+                rowKey='id'
+                dataSource={services}
+                pagination={false}
+                columns={[
+                  { title: 'Dịch vụ', dataIndex: 'name', key: 'name' },
+                  {
+                    title: 'Giá',
+                    dataIndex: 'price',
+                    key: 'price',
+                    width: 170,
+                    render: (value: number) => formatCurrency(value),
+                  },
+                  { title: 'Thời lượng', dataIndex: 'durationMinutes', key: 'durationMinutes', width: 130, align: 'center' },
+                  {
+                    title: 'Thao tác',
+                    key: 'action',
+                    width: 170,
+                    align: 'center',
+                    render: (_, record) => (
+                      <Space>
+                        <Button size='small' onClick={() => startEditService(record)}>
+                          Sửa
+                        </Button>
+                        <Popconfirm
+                          title='Xóa dịch vụ này?'
+                          onConfirm={() => deleteService(record.id)}
+                          okText='Xóa'
+                          cancelText='Hủy'
+                        >
+                          <Button danger size='small'>
+                            Xóa
+                          </Button>
+                        </Popconfirm>
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
+            </Space>
+          </TabPane>
+
+          <TabPane tab='3. Lịch hẹn' key='3'>
+            <Space direction='vertical' style={{ width: '100%' }} size='middle'>
+              <Card size='small' title='Đặt lịch hẹn'>
+                <Form form={appointmentForm} layout='vertical'>
                   <Space wrap>
                     <Form.Item
-                      label='Mã câu hỏi'
-                      name='code'
-                      rules={[{ required: true, message: 'Nhập mã câu hỏi.' }]}
+                      label='Tên khách hàng'
+                      name='customerName'
+                      rules={[{ required: true, message: 'Nhập tên khách hàng.' }]}
                     >
-                      <Input style={{ width: 200 }} placeholder='Q010' />
+                      <Input style={{ width: 220 }} placeholder='Nguyễn Thị B' />
                     </Form.Item>
                     <Form.Item
-                      label='Môn học'
-                      name='subjectId'
-                      rules={[{ required: true, message: 'Chọn môn học.' }]}
+                      label='Số điện thoại'
+                      name='customerPhone'
+                      rules={[
+                        { required: true, message: 'Nhập số điện thoại.' },
+                        { pattern: PHONE_REGEX, message: 'Số điện thoại không hợp lệ.' },
+                      ]}
                     >
-                      <Select style={{ width: 240 }} placeholder='Chọn môn học'>
-                        {subjects.map((item) => (
-                          <Select.Option key={item.id} value={item.id}>
-                            {item.code} - {item.name}
-                          </Select.Option>
-                        ))}
-                      </Select>
+                      <Input style={{ width: 160 }} placeholder='09xxxxxxxx' />
                     </Form.Item>
-                    <Form.Item
-                      label='Mức độ khó'
-                      name='difficulty'
-                      rules={[{ required: true, message: 'Chọn mức độ khó.' }]}
-                    >
-                      <Select style={{ width: 180 }} placeholder='Mức độ'>
-                        {DIFFICULTIES.map((item) => (
-                          <Select.Option key={item} value={item}>
-                            {item}
-                          </Select.Option>
-                        ))}
-                      </Select>
+                    <Form.Item label='Ngày hẹn' name='date' rules={[{ required: true, message: 'Chọn ngày hẹn.' }]}>
+                      <Input style={{ width: 160 }} type='date' min={getTodayDateValue()} />
                     </Form.Item>
-                    <Form.Item
-                      label='Khối kiến thức'
-                      name='knowledgeBlockId'
-                      rules={[{ required: true, message: 'Chọn khối kiến thức.' }]}
-                    >
-                      <Select style={{ width: 220 }} placeholder='Khối kiến thức'>
-                        {knowledgeBlocks.map((item) => (
+                    <Form.Item label='Giờ bắt đầu' name='startTime' rules={[{ required: true, message: 'Chọn giờ bắt đầu.' }]}>
+                      <Input style={{ width: 130 }} type='time' />
+                    </Form.Item>
+                    <Form.Item label='Nhân viên' name='staffId' rules={[{ required: true, message: 'Chọn nhân viên.' }]}>
+                      <Select style={{ width: 220 }} placeholder='Chọn nhân viên'>
+                        {staffs.map((item) => (
                           <Select.Option key={item.id} value={item.id}>
                             {item.name}
                           </Select.Option>
                         ))}
                       </Select>
                     </Form.Item>
-                  </Space>
-
-                  <Form.Item
-                    label='Nội dung câu hỏi'
-                    name='content'
-                    rules={[{ required: true, message: 'Nhập nội dung câu hỏi.' }]}
-                  >
-                    <Input.TextArea rows={4} placeholder='Nhập câu hỏi tự luận...' />
-                  </Form.Item>
-
-                  <Button type='primary' onClick={addQuestion}>
-                    Thêm câu hỏi
-                  </Button>
-                </Form>
-              </Card>
-
-              <Card size='small' title='Tìm kiếm câu hỏi'>
-                <Space wrap>
-                  <Select
-                    allowClear
-                    style={{ width: 220 }}
-                    placeholder='Lọc theo môn học'
-                    value={filterSubjectId}
-                    onChange={(value) => setFilterSubjectId(value)}
-                  >
-                    {subjects.map((item) => (
-                      <Select.Option key={item.id} value={item.id}>
-                        {item.code} - {item.name}
-                      </Select.Option>
-                    ))}
-                  </Select>
-                  <Select
-                    allowClear
-                    style={{ width: 170 }}
-                    placeholder='Lọc mức độ khó'
-                    value={filterDifficulty}
-                    onChange={(value) => setFilterDifficulty(value)}
-                  >
-                    {DIFFICULTIES.map((item) => (
-                      <Select.Option key={item} value={item}>
-                        {item}
-                      </Select.Option>
-                    ))}
-                  </Select>
-                  <Select
-                    allowClear
-                    style={{ width: 220 }}
-                    placeholder='Lọc khối kiến thức'
-                    value={filterBlockId}
-                    onChange={(value) => setFilterBlockId(value)}
-                  >
-                    {knowledgeBlocks.map((item) => (
-                      <Select.Option key={item.id} value={item.id}>
-                        {item.name}
-                      </Select.Option>
-                    ))}
-                  </Select>
-                </Space>
-              </Card>
-
-              <Table<Question>
-                rowKey='id'
-                dataSource={filteredQuestions}
-                pagination={{ pageSize: 6 }}
-                columns={[
-                  { title: 'Mã', dataIndex: 'code', key: 'code', width: 100 },
-                  {
-                    title: 'Môn học',
-                    key: 'subject',
-                    width: 220,
-                    render: (_, record) => getSubjectName(record.subjectId),
-                  },
-                  { title: 'Nội dung', dataIndex: 'content', key: 'content' },
-                  {
-                    title: 'Mức độ',
-                    dataIndex: 'difficulty',
-                    key: 'difficulty',
-                    width: 120,
-                    render: (value: Difficulty) => <Tag color='blue'>{value}</Tag>,
-                  },
-                  {
-                    title: 'Khối kiến thức',
-                    key: 'knowledgeBlock',
-                    width: 180,
-                    render: (_, record) => getBlockName(record.knowledgeBlockId),
-                  },
-                ]}
-              />
-            </Space>
-          </TabPane>
-
-          <TabPane tab='4. Cấu trúc đề thi' key='4'>
-            <Space direction='vertical' style={{ width: '100%' }} size='middle'>
-              <Card size='small'>
-                <Form form={structureForm} layout='vertical'>
-                  <Space wrap>
-                    <Form.Item
-                      label='Tên cấu trúc'
-                      name='name'
-                      rules={[{ required: true, message: 'Nhập tên cấu trúc.' }]}
-                    >
-                      <Input style={{ width: 260 }} placeholder='VD: Đề giữa kỳ LTW' />
-                    </Form.Item>
-                    <Form.Item
-                      label='Môn học'
-                      name='subjectId'
-                      rules={[{ required: true, message: 'Chọn môn học.' }]}
-                    >
-                      <Select style={{ width: 260 }} placeholder='Chọn môn học'>
-                        {subjects.map((item) => (
+                    <Form.Item label='Dịch vụ' name='serviceId' rules={[{ required: true, message: 'Chọn dịch vụ.' }]}>
+                      <Select style={{ width: 240 }} placeholder='Chọn dịch vụ'>
+                        {services.map((item) => (
                           <Select.Option key={item.id} value={item.id}>
-                            {item.code} - {item.name}
+                            {item.name} ({item.durationMinutes} phút)
                           </Select.Option>
                         ))}
                       </Select>
                     </Form.Item>
                   </Space>
 
-                  <Space wrap align='end'>
-                    <Form form={requirementForm} layout='inline' component={false}>
-                      <Form.Item
-                      label='Mức độ khó'
-                      name='difficulty'
-                      rules={[{ required: true, message: 'Chọn mức độ khó.' }]}
-                      >
-                        <Select style={{ width: 170 }} placeholder='Mức độ'>
-                          {DIFFICULTIES.map((item) => (
-                            <Select.Option key={item} value={item}>
-                              {item}
-                            </Select.Option>
-                          ))}
-                        </Select>
-                      </Form.Item>
-                      <Form.Item
-                        label='Khối kiến thức'
-                        name='knowledgeBlockId'
-                        rules={[{ required: true, message: 'Chọn khối kiến thức.' }]}
-                      >
-                        <Select style={{ width: 230 }} placeholder='Khối kiến thức'>
-                          {knowledgeBlocks.map((item) => (
-                            <Select.Option key={item.id} value={item.id}>
-                              {item.name}
-                            </Select.Option>
-                          ))}
-                        </Select>
-                      </Form.Item>
-                      <Form.Item
-                        label='Số lượng câu'
-                        name='quantity'
-                        rules={[{ required: true, message: 'Nhập số lượng.' }]}
-                      >
-                        <InputNumber min={1} max={20} />
-                      </Form.Item>
-                      <Form.Item>
-                        <Button onClick={addRequirement}>Thêm dòng cấu trúc</Button>
-                      </Form.Item>
-                    </Form>
-                  </Space>
-
-                  <Space>
-                    <Button type='primary' onClick={saveStructure}>
-                      Lưu cấu trúc đề thi
-                    </Button>
-                    <Button onClick={() => setRequirementsDraft([])}>Xóa các dòng tạm</Button>
-                  </Space>
+                  <Button type='primary' onClick={createAppointment}>
+                    Đặt lịch
+                  </Button>
                 </Form>
               </Card>
 
-              <Table<ExamRequirement>
+              <Card size='small' title='Lọc danh sách lịch hẹn'>
+                <Space wrap>
+                  <Input
+                    allowClear
+                    placeholder='Tìm tên khách, SĐT, dịch vụ, nhân viên'
+                    value={appointmentKeyword}
+                    onChange={(e) => setAppointmentKeyword(e.target.value)}
+                    style={{ width: 320 }}
+                  />
+                  <Select
+                    allowClear
+                    style={{ width: 180 }}
+                    placeholder='Trạng thái'
+                    value={filterAppointmentStatus}
+                    onChange={(value) => setFilterAppointmentStatus(value)}
+                  >
+                    {APPOINTMENT_STATUS.map((status) => (
+                      <Select.Option key={status} value={status}>
+                        {status}
+                      </Select.Option>
+                    ))}
+                  </Select>
+                  <Select
+                    allowClear
+                    style={{ width: 220 }}
+                    placeholder='Nhân viên'
+                    value={filterAppointmentStaffId}
+                    onChange={(value) => setFilterAppointmentStaffId(value)}
+                  >
+                    {staffs.map((item) => (
+                      <Select.Option key={item.id} value={item.id}>
+                        {item.name}
+                      </Select.Option>
+                    ))}
+                  </Select>
+                  <Input
+                    style={{ width: 170 }}
+                    type='date'
+                    value={filterAppointmentDate}
+                    onChange={(e) => setFilterAppointmentDate(e.target.value)}
+                  />
+                  <Button
+                    onClick={() => {
+                      setAppointmentKeyword('');
+                      setFilterAppointmentStatus(undefined);
+                      setFilterAppointmentStaffId(undefined);
+                      setFilterAppointmentDate('');
+                    }}
+                  >
+                    Xóa bộ lọc
+                  </Button>
+                </Space>
+              </Card>
+
+              <Table<Appointment>
                 rowKey='id'
-                size='small'
-                pagination={false}
-                locale={{ emptyText: 'Chưa có dòng cấu trúc tạm nào' }}
-                dataSource={requirementsDraft}
+                dataSource={filteredAppointments}
+                pagination={{ pageSize: 8 }}
                 columns={[
-                  { title: 'Mức độ', dataIndex: 'difficulty', key: 'difficulty' },
+                  { title: 'Khách hàng', dataIndex: 'customerName', key: 'customerName', width: 160 },
+                  { title: 'Điện thoại', dataIndex: 'customerPhone', key: 'customerPhone', width: 130 },
                   {
-                    title: 'Khối kiến thức',
-                    key: 'knowledgeBlockId',
-                    render: (_, record) => getBlockName(record.knowledgeBlockId),
+                    title: 'Dịch vụ',
+                    key: 'serviceId',
+                    width: 220,
+                    render: (_, record) => getServiceName(record.serviceId),
                   },
-                  { title: 'Số lượng', dataIndex: 'quantity', key: 'quantity', width: 120, align: 'center' },
+                  {
+                    title: 'Nhân viên',
+                    key: 'staffId',
+                    width: 180,
+                    render: (_, record) => getStaffName(record.staffId),
+                  },
+                  {
+                    title: 'Thời gian',
+                    key: 'time',
+                    width: 220,
+                    render: (_, record) => {
+                      const service = getServiceById(record.serviceId);
+                      return `${record.date} ${record.startTime} (${service?.durationMinutes ?? 0} phút)`;
+                    },
+                  },
+                  {
+                    title: 'Trạng thái',
+                    key: 'status',
+                    width: 160,
+                    render: (_, record) => {
+                      const hasReview = hasAppointmentReview(record.id);
+
+                      return (
+                      <Select
+                        value={record.status}
+                        style={{ width: 140 }}
+                        onChange={(value: AppointmentStatus) => updateAppointmentStatus(record.id, value)}
+                      >
+                        {APPOINTMENT_STATUS.map((status) => (
+                          <Select.Option
+                            key={status}
+                            value={status}
+                            disabled={!canTransitionStatus(record.status, status, hasReview)}
+                          >
+                            {status}
+                          </Select.Option>
+                        ))}
+                      </Select>
+                      );
+                    },
+                  },
                   {
                     title: 'Thao tác',
-                    width: 100,
+                    width: 170,
                     align: 'center',
-                    render: (_, record) => (
-                      <Button danger size='small' onClick={() => removeRequirement(record.id)}>
-                        Xóa
-                      </Button>
-                    ),
-                  },
-                ]}
-              />
+                    render: (_, record) => {
+                      const locked = record.status === 'Hoàn thành' || hasAppointmentReview(record.id);
 
-              <Table<ExamStructure>
-                rowKey='id'
-                dataSource={structures}
-                pagination={false}
-                columns={[
-                  { title: 'Tên cấu trúc', dataIndex: 'name', key: 'name' },
-                  {
-                    title: 'Môn học',
-                    key: 'subjectId',
-                    render: (_, record) => getSubjectName(record.subjectId),
-                  },
-                  {
-                    title: 'Số yêu cầu',
-                    key: 'reqCount',
-                    width: 140,
-                    align: 'center',
-                    render: (_, record) => record.requirements.length,
+                      return (
+                      <Space>
+                        <Button size='small' disabled={locked} onClick={() => startEditAppointment(record)}>
+                          Sửa
+                        </Button>
+                        <Popconfirm
+                          title='Xóa lịch hẹn này?'
+                          disabled={locked}
+                          onConfirm={() => deleteAppointment(record.id)}
+                          okText='Xóa'
+                          cancelText='Hủy'
+                        >
+                          <Button danger size='small' disabled={locked}>
+                            Xóa
+                          </Button>
+                        </Popconfirm>
+                      </Space>
+                      );
+                    },
                   },
                 ]}
               />
             </Space>
           </TabPane>
 
-          <TabPane tab='5. Đề thi' key='5'>
+          <TabPane tab='4. Đánh giá' key='4'>
             <Space direction='vertical' style={{ width: '100%' }} size='middle'>
-              <Card size='small' title='Tạo đề thi tự động theo cấu trúc'>
-                <Space wrap>
-                  {structures.map((structure) => (
-                    <Button key={structure.id} type='primary' onClick={() => generateExamFromStructure(structure)}>
-                      Tạo đề: {structure.name}
+              <Card size='small' title='Gửi đánh giá sau khi hoàn thành'>
+                <Form form={reviewForm} layout='inline'>
+                  <Form.Item
+                    label='Lịch hẹn hoàn thành'
+                    name='appointmentId'
+                    rules={[{ required: true, message: 'Chọn lịch hẹn đã hoàn thành.' }]}
+                  >
+                    <Select style={{ width: 420 }} placeholder='Chọn lịch hẹn'>
+                      {completedWithoutReview.map((item) => (
+                        <Select.Option key={item.id} value={item.id}>
+                          {item.customerName} - {getServiceName(item.serviceId)} - {item.date} {item.startTime}
+                        </Select.Option>
+                      ))}
+                    </Select>
+                  </Form.Item>
+                  <Form.Item label='Điểm (1-5)' name='rating' rules={[{ required: true, message: 'Nhập điểm đánh giá.' }]}>
+                    <InputNumber min={1} max={5} />
+                  </Form.Item>
+                  <Form.Item
+                    label='Nhận xét'
+                    name='comment'
+                    rules={[
+                      { required: true, message: 'Nhập nhận xét.' },
+                      { min: 5, message: 'Nhận xét cần ít nhất 5 ký tự.' },
+                    ]}
+                  >
+                    <Input style={{ width: 340 }} placeholder='Dịch vụ tốt, nhân viên nhiệt tình...' />
+                  </Form.Item>
+                  <Form.Item>
+                    <Button type='primary' onClick={submitReview}>
+                      Gửi đánh giá
                     </Button>
-                  ))}
-                </Space>
+                  </Form.Item>
+                </Form>
               </Card>
 
-              <Table<Exam>
-                rowKey='id'
-                dataSource={exams}
-                locale={{ emptyText: 'Chưa có đề thi nào được tạo' }}
-                columns={[
-                  { title: 'Tên đề', dataIndex: 'name', key: 'name' },
-                  {
-                    title: 'Môn học',
-                    key: 'subjectId',
-                    render: (_, record) => getSubjectName(record.subjectId),
-                  },
-                  {
-                    title: 'Số câu',
-                    key: 'totalQuestions',
-                    width: 100,
-                    align: 'center',
-                    render: (_, record) => record.questionIds.length,
-                  },
-                  { title: 'Thời gian tạo', dataIndex: 'createdAt', key: 'createdAt', width: 180 },
-                  {
-                    title: 'Thao tác',
-                    width: 240,
-                    align: 'center',
-                    render: (_, record) => (
-                      <Space>
-                        <Button size='small' onClick={() => setPreviewExam(record)}>
-                          Xem đề
+              <Card size='small' title='Điểm trung bình theo nhân viên'>
+                <Table
+                  rowKey='staffId'
+                  pagination={false}
+                  dataSource={averageRatingByStaff}
+                  columns={[
+                    { title: 'Nhân viên', dataIndex: 'staffName', key: 'staffName' },
+                    { title: 'Số đánh giá', dataIndex: 'reviewCount', key: 'reviewCount', width: 130, align: 'center' },
+                    {
+                      title: 'Điểm trung bình',
+                      dataIndex: 'averageRating',
+                      key: 'averageRating',
+                      width: 140,
+                      align: 'center',
+                      render: (value: number) => <Tag color='gold'>{value}</Tag>,
+                    },
+                  ]}
+                />
+              </Card>
+
+              <Card size='small' title='Danh sách đánh giá'>
+                <Table<Review>
+                  rowKey='id'
+                  dataSource={reviews}
+                  pagination={{ pageSize: 6 }}
+                  columns={[
+                    {
+                      title: 'Nhân viên',
+                      key: 'staff',
+                      width: 170,
+                      render: (_, record) => getStaffName(record.staffId),
+                    },
+                    {
+                      title: 'Dịch vụ',
+                      key: 'service',
+                      width: 180,
+                      render: (_, record) => getServiceName(record.serviceId),
+                    },
+                    { title: 'Điểm', dataIndex: 'rating', key: 'rating', width: 80, align: 'center' },
+                    { title: 'Nhận xét', dataIndex: 'comment', key: 'comment' },
+                    {
+                      title: 'Phản hồi nhân viên',
+                      key: 'reply',
+                      render: (_, record) => record.reply || <Text type='secondary'>Chưa phản hồi</Text>,
+                    },
+                    {
+                      title: 'Thao tác',
+                      width: 130,
+                      align: 'center',
+                      render: (_, record) => (
+                        <Button size='small' onClick={() => startReplyReview(record)}>
+                          {record.reply ? 'Sửa phản hồi' : 'Phản hồi'}
                         </Button>
-                        <Button size='small' onClick={() => startEditExam(record)}>
-                          Chỉnh sửa
-                        </Button>
-                        <Popconfirm
-                          title='Bạn có chắc muốn xóa đề thi này?'
-                          onConfirm={() => deleteExam(record.id)}
-                          okText='Xóa'
-                          cancelText='Hủy'
-                        >
-                          <Button danger size='small'>
-                            Xóa
-                          </Button>
-                        </Popconfirm>
-                      </Space>
-                    ),
-                  },
-                ]}
-              />
+                      ),
+                    },
+                  ]}
+                />
+              </Card>
+            </Space>
+          </TabPane>
+
+          <TabPane tab='5. Thống kê' key='5'>
+            <Space direction='vertical' style={{ width: '100%' }} size='middle'>
+              <Space size='middle' wrap>
+                <Card size='small' title='Tổng lịch hẹn'>
+                  <Title level={4} style={{ marginBottom: 0 }}>
+                    {appointments.length}
+                  </Title>
+                </Card>
+                <Card size='small' title='Lịch hoàn thành'>
+                  <Title level={4} style={{ marginBottom: 0 }}>
+                    {appointments.filter((item) => item.status === 'Hoàn thành').length}
+                  </Title>
+                </Card>
+                <Card size='small' title='Tổng doanh thu hoàn thành'>
+                  <Title level={4} style={{ marginBottom: 0 }}>
+                    {formatCurrency(
+                      appointments
+                        .filter((item) => item.status === 'Hoàn thành')
+                        .reduce((sum, item) => sum + (getServiceById(item.serviceId)?.price ?? 0), 0)
+                    )}
+                  </Title>
+                </Card>
+              </Space>
+
+              <Card size='small' title='Số lượng lịch hẹn theo ngày'>
+                <Table
+                  rowKey='date'
+                  pagination={false}
+                  dataSource={appointmentStatsByDate}
+                  columns={[
+                    { title: 'Ngày', dataIndex: 'date', key: 'date' },
+                    { title: 'Số lịch hẹn', dataIndex: 'total', key: 'total', width: 140, align: 'center' },
+                  ]}
+                />
+              </Card>
+
+              <Card size='small' title='Số lượng lịch hẹn theo tháng'>
+                <Table
+                  rowKey='month'
+                  pagination={false}
+                  dataSource={appointmentStatsByMonth}
+                  columns={[
+                    { title: 'Tháng', dataIndex: 'month', key: 'month' },
+                    { title: 'Số lịch hẹn', dataIndex: 'total', key: 'total', width: 140, align: 'center' },
+                  ]}
+                />
+              </Card>
+
+              <Card size='small' title='Doanh thu theo dịch vụ'>
+                <Table
+                  rowKey='serviceId'
+                  pagination={false}
+                  dataSource={revenueByService}
+                  columns={[
+                    { title: 'Dịch vụ', dataIndex: 'serviceName', key: 'serviceName' },
+                    {
+                      title: 'Lịch hoàn thành',
+                      dataIndex: 'totalAppointments',
+                      key: 'totalAppointments',
+                      width: 150,
+                      align: 'center',
+                    },
+                    {
+                      title: 'Doanh thu',
+                      dataIndex: 'revenue',
+                      key: 'revenue',
+                      width: 200,
+                      render: (value: number) => formatCurrency(value),
+                    },
+                  ]}
+                />
+              </Card>
+
+              <Card size='small' title='Doanh thu theo nhân viên'>
+                <Table
+                  rowKey='staffId'
+                  pagination={false}
+                  dataSource={revenueByStaff}
+                  columns={[
+                    { title: 'Nhân viên', dataIndex: 'staffName', key: 'staffName' },
+                    {
+                      title: 'Lịch hoàn thành',
+                      dataIndex: 'totalAppointments',
+                      key: 'totalAppointments',
+                      width: 150,
+                      align: 'center',
+                    },
+                    {
+                      title: 'Doanh thu',
+                      dataIndex: 'revenue',
+                      key: 'revenue',
+                      width: 200,
+                      render: (value: number) => formatCurrency(value),
+                    },
+                  ]}
+                />
+              </Card>
             </Space>
           </TabPane>
         </Tabs>
       </Space>
 
       <Modal
-        visible={Boolean(previewExam)}
-        onCancel={() => setPreviewExam(null)}
-        footer={null}
-        width={900}
-        title={previewExam ? `Chi tiết đề thi: ${previewExam.name}` : 'Chi tiết đề thi'}
+        visible={Boolean(replyModalReviewId)}
+        title='Phản hồi đánh giá'
+        okText='Lưu phản hồi'
+        cancelText='Hủy'
+        onCancel={() => {
+          setReplyModalReviewId(null);
+          setReplyText('');
+        }}
+        onOk={saveReplyReview}
       >
-        <Table<Question>
-          rowKey='id'
-          dataSource={examPreviewQuestions}
-          pagination={false}
-          columns={[
-            { title: 'Mã', dataIndex: 'code', key: 'code', width: 90 },
-            { title: 'Nội dung câu hỏi', dataIndex: 'content', key: 'content' },
-            {
-              title: 'Mức độ',
-              dataIndex: 'difficulty',
-              key: 'difficulty',
-              width: 120,
-              render: (value: Difficulty) => <Tag>{value}</Tag>,
-            },
-            {
-              title: 'Khối kiến thức',
-              key: 'block',
-              width: 180,
-              render: (_, record) => getBlockName(record.knowledgeBlockId),
-            },
-          ]}
+        <Input.TextArea
+          rows={4}
+          placeholder='Nhân viên nhập phản hồi cho đánh giá này...'
+          value={replyText}
+          onChange={(e) => setReplyText(e.target.value)}
         />
       </Modal>
 
       <Modal
-        visible={Boolean(editingExam)}
-        title='Chỉnh sửa đề thi'
+        visible={Boolean(editingAppointmentId)}
+        title='Chỉnh sửa lịch hẹn'
         okText='Lưu thay đổi'
         cancelText='Hủy'
         onCancel={() => {
-          setEditingExam(null);
-          setEditingExamName('');
-          setEditingExamQuestionIds([]);
+          setEditingAppointmentId(null);
+          appointmentEditForm.resetFields();
         }}
-        onOk={saveEditedExam}
-        width={900}
+        onOk={saveEditedAppointment}
       >
-        <Space direction='vertical' style={{ width: '100%' }} size='middle'>
-          <div>
-            <Text strong>Tên đề thi</Text>
-            <Input value={editingExamName} onChange={(e) => setEditingExamName(e.target.value)} />
-          </div>
-
-          <div>
-            <Text strong>Môn học</Text>
-            <div>{editingExam ? getSubjectName(editingExam.subjectId) : '-'}</div>
-          </div>
-
-          <div>
-            <Text strong>Chọn câu hỏi thuộc đề thi</Text>
-            <Select
-              mode='multiple'
-              style={{ width: '100%' }}
-              placeholder='Chọn câu hỏi'
-              value={editingExamQuestionIds}
-              onChange={(value) => setEditingExamQuestionIds(value as number[])}
-              optionFilterProp='children'
+        <Form form={appointmentEditForm} layout='vertical'>
+          <Form.Item
+            label='Tên khách hàng'
+            name='customerName'
+            rules={[{ required: true, message: 'Nhập tên khách hàng.' }]}
+          >
+            <Input />
+          </Form.Item>
+          <Form.Item
+            label='Số điện thoại'
+            name='customerPhone'
+            rules={[
+              { required: true, message: 'Nhập số điện thoại.' },
+              { pattern: PHONE_REGEX, message: 'Số điện thoại không hợp lệ.' },
+            ]}
+          >
+            <Input />
+          </Form.Item>
+          <Space style={{ width: '100%' }} align='start'>
+            <Form.Item
+              label='Ngày hẹn'
+              name='date'
+              rules={[{ required: true, message: 'Chọn ngày hẹn.' }]}
+              style={{ width: 180 }}
             >
-              {editableQuestionOptions.map((question) => (
-                <Select.Option key={question.id} value={question.id}>
-                  {question.code} - {question.content}
+              <Input type='date' min={getTodayDateValue()} />
+            </Form.Item>
+            <Form.Item
+              label='Giờ bắt đầu'
+              name='startTime'
+              rules={[{ required: true, message: 'Chọn giờ bắt đầu.' }]}
+              style={{ width: 140 }}
+            >
+              <Input type='time' />
+            </Form.Item>
+          </Space>
+          <Form.Item label='Nhân viên' name='staffId' rules={[{ required: true, message: 'Chọn nhân viên.' }]}>
+            <Select>
+              {staffs.map((item) => (
+                <Select.Option key={item.id} value={item.id}>
+                  {item.name}
                 </Select.Option>
               ))}
             </Select>
-          </div>
-        </Space>
+          </Form.Item>
+          <Form.Item label='Dịch vụ' name='serviceId' rules={[{ required: true, message: 'Chọn dịch vụ.' }]}>
+            <Select>
+              {services.map((item) => (
+                <Select.Option key={item.id} value={item.id}>
+                  {item.name} ({item.durationMinutes} phút)
+                </Select.Option>
+              ))}
+            </Select>
+          </Form.Item>
+        </Form>
       </Modal>
     </Card>
   );
 };
 
-export default NganHangCauHoi;
+export default ServiceBooking;

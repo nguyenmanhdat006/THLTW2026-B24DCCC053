@@ -5,7 +5,7 @@ export default {
 	'menu.Dashboard': 'Trang chủ',
 	'menu.News': 'Tin tức',
 	'menu.TH02_OanTuTi': 'TH02 - Rock Paper Scissors',
-	'menu.TH02_NganHangCauHoi': 'TH02 - Essay Question Bank',
+	'menu.TH02_NganHangCauHoi': 'TH02 - Service Appointment Booking',
 
 	'menu.DanhMuc': 'Danh mục',
 	'menu.DanhMuc.ChucVu': 'Chức vụ',
