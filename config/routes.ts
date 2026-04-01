@@ -26,7 +26,7 @@
 	},
 	{
 		path: '/van-bang',
-		name: 'Văn bằng',
+		name: 'TH05-Quản lý câu lạc bộ',
 		component: './VanBang',
 		icon: 'BookOutlined',
 	},
