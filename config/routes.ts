@@ -25,6 +25,12 @@
 		icon: 'HomeOutlined',
 	},
 	{
+		path: '/du-lich',
+		name: 'Quản lý du lịch',
+		component: './DuLich',
+		icon: 'CarOutlined',
+	},
+	{
 		path: '/van-bang',
 		name: 'TH05-Quản lý câu lạc bộ',
 		component: './VanBang',
