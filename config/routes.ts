@@ -30,17 +30,51 @@
 		component: './TienIch/GioiThieu',
 		hideInMenu: true,
 	},
+	// {
+	// 	path: '/random-user',
+	// 	name: 'RandomUser',
+	// 	component: './RandomUser',
+	// 	icon: 'ArrowsAltOutlined',
+	// },
+	// // {
+	// 	path: '/todo-list',
+	// 	name: 'TodoList',
+	// 	icon: 'OrderedListOutlined',
+	// 	component: './TodoList',
+	// },
 	{
-		path: '/random-user',
-		name: 'RandomUser',
-		component: './RandomUser',
-		icon: 'ArrowsAltOutlined',
-	},
-	{
-		path: '/todo-list',
-		name: 'TodoList',
-		icon: 'OrderedListOutlined',
-		component: './TodoList',
+		name: 'Blog',
+		path: '/blog',
+		icon: 'ReadOutlined',
+		routes: [
+			{
+				path: '/blog',
+				name: 'Trang chủ',
+				exact: true,
+				component: './Blog/Home',
+			},
+			{
+				path: '/blog/about',
+				name: 'Giới thiệu',
+				component: './Blog/About',
+			},
+			{
+				path: '/blog/manage-posts',
+				name: 'Quản lý bài viết',
+				component: './Blog/ManagePosts',
+			},
+			{
+				path: '/blog/manage-tags',
+				name: 'Quản lý thẻ',
+				component: './Blog/ManageTags',
+			},
+			{
+				path: '/blog/:slug',
+				name: 'Chi tiết bài viết',
+				component: './Blog/Detail',
+				hideInMenu: true,
+			},
+		],
 	},
 
 	// DANH MUC HE THONG
