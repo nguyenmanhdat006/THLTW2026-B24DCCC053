@@ -42,6 +42,12 @@
 		icon: 'OrderedListOutlined',
 		component: './TodoList',
 	},
+	{
+		path: '/suc-khoe',
+		name: 'Sức khỏe',
+		icon: 'HeartOutlined',
+		component: './SucKhoe',
+	},
 
 	// DANH MUC HE THONG
 	// {
