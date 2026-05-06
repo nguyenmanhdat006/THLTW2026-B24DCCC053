@@ -31,15 +31,9 @@
 		hideInMenu: true,
 	},
 	{
-		path: '/random-user',
-		name: 'RandomUser',
-		component: './RandomUser',
-		icon: 'ArrowsAltOutlined',
-	},
-	{
 		path: '/todo-list',
-		name: 'TodoList',
-		icon: 'OrderedListOutlined',
+		name: 'Công việc',
+		icon: 'CheckSquareOutlined',
 		component: './TodoList',
 	},
 

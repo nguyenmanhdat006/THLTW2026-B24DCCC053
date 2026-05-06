@@ -1,0 +1,63 @@
+@import '~antd/es/style/themes/default.less';
+
+.task-board-page {
+	min-height: 100%;
+	padding: 32px 24px;
+	background: linear-gradient(135deg, #f5f7fa 0%, #f0f2f5 50%, #ffffff 100%);
+}
+
+.task-board-page__header {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 24px;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 32px;
+}
+
+.task-board-page__title {
+	margin: 0;
+	font-weight: 700;
+	font-size: 32px;
+	letter-spacing: -0.5px;
+	line-height: 1.2;
+}
+
+.task-board-page__subtitle {
+	margin: 8px 0 0;
+	color: @text-color-secondary;
+	font-size: 14px;
+	line-height: 1.6;
+}
+
+.task-board-page__section {
+	margin-top: 32px;
+}
+
+.task-column {
+	height: 100%;
+	border-radius: 16px;
+	transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.task-column__header {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	align-items: center;
+	margin-bottom: 4px;
+}
+
+.task-column__drop-zone {
+	min-height: 260px;
+	padding: 8px;
+	border: 1px dashed transparent;
+	border-radius: 12px;
+	transition: all 0.2s ease;
+}
+
+.task-column__drop-zone--active {
+	border-color: @primary-color;
+	background: rgba(24, 144, 255, 0.04);
+	box-shadow: inset 0 0 0 2px rgba(24, 144, 255, 0.12);
+}
